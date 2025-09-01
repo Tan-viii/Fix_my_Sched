@@ -2,6 +2,7 @@ from flask import Flask, render_template, request, redirect, url_for, flash, ses
 from flask_mysqldb import MySQL
 from werkzeug.security import generate_password_hash, check_password_hash
 from werkzeug.utils import secure_filename
+import MySQLdb
 from MySQLdb.cursors import DictCursor
 import os
 
@@ -193,19 +194,15 @@ def admin_dashboard():
 @app.route('/admin/schedules')
 def admin_schedules():
     if 'username' not in session or not session.get('is_admin'):
-        flash('Access denied.', 'danger')
+        flash("Access denied. Admins only.", "danger")
         return redirect(url_for('dashboard'))
 
-    cur = mysql.connection.cursor()
-    cur.execute("""
-        SELECT s.id, s.username, u.full_name, s.shift_date, s.shift_time, s.department, s.notes
-        FROM schedules s
-        JOIN users u ON s.username = u.username
-        ORDER BY s.shift_date ASC
-    """)
-    schedules = cur.fetchall()
+    cur = mysql.connection.cursor(MySQLdb.cursors.DictCursor)
+    cur.execute("SELECT username, shift_type, shift_date FROM shifts ORDER BY shift_date, shift_type")
+    shifts = cur.fetchall()
     cur.close()
-    return render_template('admin_schedules.html', schedules=schedules)
+
+    return render_template("admin_schedules.html", shifts=shifts)
 
 @app.route('/admin/edit_shift/<int:shift_id>', methods=['GET', 'POST'])
 def admin_edit_shift(shift_id):
@@ -387,7 +384,7 @@ def auto_allocate_shifts():
         flash("Access denied. Admins only.", "danger")
         return redirect(url_for('dashboard'))
 
-    cur = mysql.connection.cursor()
+    cur = mysql.connection.cursor(MySQLdb.cursors.DictCursor)
 
     # Fetch all non-admin employees
     cur.execute("SELECT username FROM users WHERE is_admin = 0")
@@ -403,6 +400,12 @@ def auto_allocate_shifts():
     from datetime import datetime, timedelta
     start_date = datetime.now().date()
     days = 7  # next 7 days
+
+    # ✅ Clear existing allocations for the next 7 days
+    cur.execute(
+        "DELETE FROM shifts WHERE shift_date BETWEEN %s AND %s",
+        (start_date, start_date + timedelta(days=days - 1))
+    )
 
     assignments = []
     emp_index = 0
@@ -426,6 +429,7 @@ def auto_allocate_shifts():
 
     flash("Shifts auto-allocated successfully!", "success")
     return redirect(url_for('admin_schedules'))
+
 
 
 if __name__ == '__main__':
